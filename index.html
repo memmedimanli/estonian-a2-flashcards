@@ -170,10 +170,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20C5 20 1 12 1 12a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
       <span class="lbl">Peida opitud</span>
     </button>
-    <button id="shuffle" class="btn" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
-      Sega
-    </button>
+    <div class="seg" role="group" aria-label="Jarjekord">
+      <button id="orderAlpha" class="active" type="button">A–Ü</button>
+      <button id="orderShuffle" type="button">Sega</button>
+    </div>
     <button id="reset" class="btn" type="button">Lahtesta</button>
   </div>
 
@@ -253,6 +253,7 @@ function matchesCat(pos,cat){
   return posCodes(pos).some(c=>want.includes(c));
 }
 
+const ALPHA = DATA.map((_,i)=>i);
 const state = {
   direction: "ee2en",
   cat: "all",
@@ -260,7 +261,9 @@ const state = {
   starredOnly: false,
   known: new Set(),
   starred: new Set(),
-  baseOrder: DATA.map((_,i)=>i),
+  ordering: "alpha",      // "alpha" | "shuffle"
+  shuffleOrder: null,     // stable permutation while shuffled
+  positions: {},          // viewKey -> remembered position
   pos: 0,
   flipped: false,
 };
@@ -283,6 +286,9 @@ function currentPayload(){
     starredOnly: state.starredOnly,
     known: Array.from(state.known),
     starred: Array.from(state.starred),
+    ordering: state.ordering,
+    shuffleOrder: state.shuffleOrder,
+    positions: state.positions,
   });
 }
 async function saveState(){
@@ -309,12 +315,26 @@ async function loadState(){
       if(typeof s.starredOnly==="boolean") state.starredOnly=s.starredOnly;
       if(Array.isArray(s.known)) state.known=new Set(s.known);
       if(Array.isArray(s.starred)) state.starred=new Set(s.starred);
+      if(s.ordering==="alpha"||s.ordering==="shuffle") state.ordering=s.ordering;
+      if(Array.isArray(s.shuffleOrder) && s.shuffleOrder.length===DATA.length) state.shuffleOrder=s.shuffleOrder;
+      if(s.positions && typeof s.positions==="object") state.positions=s.positions;
+      // if we can't reconstruct a valid shuffle, fall back to alphabetical
+      if(state.ordering==="shuffle" && !(Array.isArray(state.shuffleOrder) && state.shuffleOrder.length===DATA.length))
+        state.ordering="alpha";
     }catch(e){}
   }
 }
 
+function viewKey(){ return state.ordering+"|"+state.starredOnly+"|"+state.cat+"|"+state.hideKnown; }
+function savePos(){ state.positions[viewKey()] = state.pos; }
+function restorePos(){ const p=state.positions[viewKey()]; state.pos = (typeof p==="number") ? p : 0; }
+function currentBaseOrder(){
+  if(state.ordering==="shuffle" && Array.isArray(state.shuffleOrder) && state.shuffleOrder.length===DATA.length)
+    return state.shuffleOrder;
+  return ALPHA;
+}
 function filteredIndices(){
-  return state.baseOrder.filter(i=>{
+  return currentBaseOrder().filter(i=>{
     const d=DATA[i];
     if(!matchesCat(d.pos,state.cat)) return false;
     if(state.hideKnown && state.known.has(d.et)) return false;
@@ -360,6 +380,7 @@ function render(){
 
   if(state.pos>=total) state.pos=total-1;
   if(state.pos<0) state.pos=0;
+  savePos();
 
   const idx=list[state.pos];
   const d=DATA[idx];
@@ -433,15 +454,26 @@ function setDirection(dir){
   saveState();
 }
 
-function doShuffle(){
-  shuffleArray(state.baseOrder);
-  state.pos=0;
-  setFlipped(false);
-  render();
+function setOrderingButtons(){
+  $("orderAlpha").classList.toggle("active", state.ordering==="alpha");
+  $("orderShuffle").classList.toggle("active", state.ordering==="shuffle");
 }
-
-function alphaOrder(){
-  state.baseOrder=DATA.map((_,i)=>i);
+function setOrdering(o){
+  state.ordering = o;
+  setOrderingButtons();
+  restorePos();
+  setFlipped(false);
+  render(); saveState();
+}
+function doShuffle(){
+  state.ordering = "shuffle";
+  state.shuffleOrder = shuffleArray(DATA.map((_,i)=>i));
+  // a fresh shuffle invalidates any remembered shuffle-view positions
+  for(const k of Object.keys(state.positions)){ if(k.indexOf("shuffle|")===0) delete state.positions[k]; }
+  setOrderingButtons();
+  state.pos = 0;
+  setFlipped(false);
+  render(); saveState();
 }
 
 function setHideLabel(){
@@ -469,21 +501,22 @@ attachStar($("starFront")); attachStar($("starBack"));
 $("starOnly").addEventListener("click",()=>{
   state.starredOnly=!state.starredOnly;
   setStarOnlyLabel();
-  state.pos=0; setFlipped(false);
+  restorePos(); setFlipped(false);
   render(); saveState();
 });
 $("dirEE").addEventListener("click",()=>setDirection("ee2en"));
 $("dirEN").addEventListener("click",()=>setDirection("en2ee"));
-$("shuffle").addEventListener("click",doShuffle);
+$("orderAlpha").addEventListener("click",()=>setOrdering("alpha"));
+$("orderShuffle").addEventListener("click",doShuffle);
 $("cat").addEventListener("change",e=>{
   state.cat=e.target.value;
-  state.pos=0; setFlipped(false);
+  restorePos(); setFlipped(false);
   render(); saveState();
 });
 $("hideKnown").addEventListener("click",()=>{
   state.hideKnown=!state.hideKnown;
   setHideLabel();
-  state.pos=0; setFlipped(false);
+  restorePos(); setFlipped(false);
   render(); saveState();
 });
 $("reset").addEventListener("click",()=>{
@@ -491,9 +524,12 @@ $("reset").addEventListener("click",()=>{
   state.known.clear();
   state.hideKnown=false;
   state.starredOnly=false;
+  state.ordering="alpha";
+  state.shuffleOrder=null;
+  state.positions={};
   setHideLabel();
   setStarOnlyLabel();
-  alphaOrder();
+  setOrderingButtons();
   state.pos=0; setFlipped(false);
   render(); saveState();
 });
@@ -523,7 +559,8 @@ async function init(){
   $("dirEN").classList.toggle("active",state.direction==="en2ee");
   setHideLabel();
   setStarOnlyLabel();
-  alphaOrder();
+  setOrderingButtons();
+  restorePos();
   render();
 }
 init();
